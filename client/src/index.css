@@ -1,0 +1,100 @@
+@import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
+
+@theme {
+  --color-forest-950: #0c2419;
+  --color-forest-900: #143a2a;
+  --color-forest-800: #1b4d38;
+  --color-forest-700: #246348;
+  --color-forest-100: #e6f0eb;
+  --color-forest-50: #f2f7f4;
+
+  --color-lime-500: #84cc16;
+  --color-lime-400: #a3e635;
+  --color-lime-300: #bef264;
+  --color-lime-200: #d9f99d;
+  --color-lime-100: #ecfccb;
+
+  --color-cream-50: #faf8f4;
+  --color-cream-100: #f4f1ea;
+  --color-cream-200: #e7e4dc;
+
+  --font-display: "Plus Jakarta Sans", "Inter", system-ui, -apple-system, sans-serif;
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: var(--font-sans);
+    background-color: var(--color-cream-50);
+    color: #1a1f1c;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  button:not(:disabled),
+  a[href],
+  select:not(:disabled) {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid #143a2a;
+    outline-offset: 2px;
+  }
+}
+
+/* Subtle custom scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #f4f1ea;
+}
+::-webkit-scrollbar-thumb {
+  background: #c8c4b8;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #9e998c;
+}
+
+/* Leaflet polish */
+.leaflet-container {
+  font-family: var(--font-sans);
+  z-index: 10;
+  border-radius: 1rem;
+}
+.leaflet-popup-content-wrapper {
+  border-radius: 0.9rem;
+  box-shadow: 0 10px 30px rgba(20, 58, 42, 0.14);
+  border: 1px solid #e7e4dc;
+}
+.leaflet-popup-content {
+  margin: 12px 14px;
+}
+
+/* Reusable subtle animations */
+@keyframes fadeInUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.animate-fade-in {
+  animation: fadeInUp 0.3s ease-out both;
+}
+
+/* Dialog backdrop styling */
+dialog::backdrop {
+  background: rgba(12, 36, 25, 0.45);
+  backdrop-filter: blur(4px);
+}
