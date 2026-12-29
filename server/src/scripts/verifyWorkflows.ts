@@ -65,14 +65,53 @@ async function run() {
   assert.strictEqual(badAdminReg.status, 400, 'Public admin registration must be blocked');
   console.log('✔ Public admin registration blocked (400)');
 
+  const SAMPLE_CERT = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+  // 2b. Missing certificate, invalid phone & invalid FSSAI number must be blocked
+  const badPhone = await anonClient.req('POST', '/auth/register', {
+    name: 'Bad Phone',
+    email: `bad.phone.${stamp}@test.local`,
+    password: 'Password@123',
+    phone: '12345',
+    role: 'donor',
+    registrationNumber: '11223344556677',
+    verificationDocumentUrl: SAMPLE_CERT,
+  });
+  assert.strictEqual(badPhone.status, 400, 'Invalid phone number must return 400');
+
+  const badDonorFssai = await anonClient.req('POST', '/auth/register', {
+    name: 'Bad FSSAI',
+    email: `bad.fssai.${stamp}@test.local`,
+    password: 'Password@123',
+    phone: '9876543210',
+    role: 'donor',
+    registrationNumber: '12345',
+    verificationDocumentUrl: SAMPLE_CERT,
+  });
+  assert.strictEqual(badDonorFssai.status, 400, 'Invalid FSSAI number must return 400');
+
+  const missingCert = await anonClient.req('POST', '/auth/register', {
+    name: 'No Cert NGO',
+    email: `nocert.${stamp}@test.local`,
+    password: 'Password@123',
+    phone: '9876543210',
+    role: 'ngo',
+    registrationNumber: 'KA/2026/001122',
+  });
+  assert.strictEqual(missingCert.status, 400, 'Missing certificate upload must return 400');
+  console.log('✔ Invalid phone, invalid FSSAI & missing certificate rejected (400)');
+
   // 3. Donor registers & creates donation
   const donorReg = await donorClient.req('POST', '/auth/register', {
     name: 'E2E Test Donor',
     email: `e2e.donor.${stamp}@test.local`,
     password: 'Password@123',
+    phone: '9876543210',
     role: 'donor',
     organisationName: 'E2E Green Bistro',
     organisationType: 'restaurant',
+    registrationNumber: '11223344556677',
+    verificationDocumentUrl: SAMPLE_CERT,
     address: '100 Test Road, Indiranagar',
     area: 'Indiranagar',
     city: 'Bengaluru',
@@ -121,9 +160,12 @@ async function run() {
     name: 'E2E Test NGO',
     email: `e2e.ngo.${stamp}@test.local`,
     password: 'Password@123',
+    phone: '9876543211',
     role: 'ngo',
     organisationName: 'E2E Compassion Trust',
     organisationType: 'ngo',
+    registrationNumber: 'KA/2026/E2E001',
+    verificationDocumentUrl: SAMPLE_CERT,
     address: '12 Shelter Lane, Fraser Town',
     city: 'Bengaluru',
   });
@@ -143,9 +185,12 @@ async function run() {
     name: 'E2E Test NGO 2',
     email: `e2e.ngo2.${stamp}@test.local`,
     password: 'Password@123',
+    phone: '9876543212',
     role: 'ngo',
     organisationName: 'E2E Hope Trust 2',
     organisationType: 'ngo',
+    registrationNumber: 'KA/2026/E2E002',
+    verificationDocumentUrl: SAMPLE_CERT,
     address: '14 Shelter Lane',
     city: 'Bengaluru',
   });
@@ -156,7 +201,10 @@ async function run() {
     name: 'E2E Test Volunteer',
     email: `e2e.vol.${stamp}@test.local`,
     password: 'Password@123',
+    phone: '9876543213',
     role: 'volunteer',
+    registrationNumber: 'KA01-2026-009911',
+    verificationDocumentUrl: SAMPLE_CERT,
     vehicleInfo: 'Test Scooter',
     serviceArea: 'Indiranagar',
   });

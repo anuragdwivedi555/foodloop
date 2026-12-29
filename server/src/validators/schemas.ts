@@ -1,34 +1,77 @@
 import { z } from 'zod';
 
-export const registerSchema = z.object({
-  name: z.string().trim().min(2, 'Full name is required').max(120),
-  email: z.string().trim().email('Enter a valid email address').toLowerCase(),
-  password: z
-    .string()
-    .min(8, 'Password must be at least 8 characters')
-    .max(100, 'Password is too long'),
-  phone: z.string().trim().max(30).optional().or(z.literal('')),
-  role: z.enum(['donor', 'ngo', 'volunteer'], {
-    errorMap: () => ({ message: 'Role must be donor, ngo, or volunteer. Admin accounts cannot be publicly registered.' }),
-  }),
-  preferredLanguage: z.enum(['en', 'kn', 'hi']).optional().default('en'),
-  // Optional organisation fields for Donor / NGO
-  organisationName: z.string().trim().max(160).optional().or(z.literal('')),
-  organisationType: z
-    .enum(['restaurant', 'hotel', 'canteen', 'event_organiser', 'ngo', 'community_kitchen', 'shelter', 'other'])
-    .optional(),
-  registrationNumber: z.string().trim().max(80).optional().or(z.literal('')),
-  address: z.string().trim().max(300).optional().or(z.literal('')),
-  area: z.string().trim().max(100).optional().or(z.literal('')),
-  city: z.string().trim().max(100).optional().or(z.literal('')),
-  latitude: z.number().min(-90).max(90).optional(),
-  longitude: z.number().min(-180).max(180).optional(),
-  description: z.string().trim().max(600).optional().or(z.literal('')),
-  // Optional volunteer fields
-  vehicleInfo: z.string().trim().max(120).optional().or(z.literal('')),
-  availabilityNote: z.string().trim().max(200).optional().or(z.literal('')),
-  serviceArea: z.string().trim().max(120).optional().or(z.literal('')),
-});
+export const registerSchema = z
+  .object({
+    name: z.string().trim().min(2, 'Full name is required').max(120),
+    email: z.string().trim().email('Enter a valid email address').toLowerCase(),
+    password: z
+      .string()
+      .min(8, 'Password must be at least 8 characters')
+      .max(100, 'Password is too long'),
+    phone: z
+      .string()
+      .trim()
+      .regex(/^\d{10}$/, 'Phone number must be exactly 10 digits.'),
+    role: z.enum(['donor', 'ngo', 'volunteer'], {
+      errorMap: () => ({ message: 'Role must be donor, ngo, or volunteer. Admin accounts cannot be publicly registered.' }),
+    }),
+    preferredLanguage: z.enum(['en', 'kn', 'hi']).optional().default('en'),
+    // Organisation fields for Donor / NGO
+    organisationName: z.string().trim().max(160).optional().or(z.literal('')),
+    organisationType: z
+      .enum(['restaurant', 'hotel', 'canteen', 'event_organiser', 'ngo', 'community_kitchen', 'shelter', 'other'])
+      .optional(),
+    registrationNumber: z
+      .string()
+      .trim()
+      .min(5, 'Verification / licence reference number is required')
+      .max(80),
+    verificationDocumentUrl: z
+      .string()
+      .trim()
+      .min(10, 'Verification certificate image is required')
+      .max(4500000)
+      .refine(
+        (val) => /^https?:\/\//.test(val) || /^data:image\/(jpeg|jpg|png|webp|gif);base64,/.test(val),
+        'Certificate must be a valid uploaded image URL.'
+      ),
+    address: z.string().trim().max(300).optional().or(z.literal('')),
+    area: z.string().trim().max(100).optional().or(z.literal('')),
+    city: z.string().trim().max(100).optional().or(z.literal('')),
+    latitude: z.number().min(-90).max(90).optional(),
+    longitude: z.number().min(-180).max(180).optional(),
+    description: z.string().trim().max(600).optional().or(z.literal('')),
+    // Optional volunteer fields
+    vehicleInfo: z.string().trim().max(120).optional().or(z.literal('')),
+    availabilityNote: z.string().trim().max(200).optional().or(z.literal('')),
+    serviceArea: z.string().trim().max(120).optional().or(z.literal('')),
+  })
+  .superRefine((data, ctx) => {
+    if (data.role === 'donor') {
+      const digitsOnly = data.registrationNumber.replace(/\s+/g, '');
+      if (!/^\d{14}$/.test(digitsOnly)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['registrationNumber'],
+          message: 'Donors must enter a valid 14-digit FSSAI Licence / Registration number.',
+        });
+      }
+    }
+    if (data.role === 'ngo' && data.registrationNumber.trim().length < 5) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['registrationNumber'],
+        message: 'NGOs must enter a valid Registration / 80G / Darpan ID (minimum 5 characters).',
+      });
+    }
+    if (data.role === 'volunteer' && data.registrationNumber.trim().length < 5) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['registrationNumber'],
+        message: 'Volunteers must enter a valid Government ID / Driving Licence number.',
+      });
+    }
+  });
 
 export const loginSchema = z.object({
   email: z.string().trim().email('Enter a valid email address').toLowerCase(),

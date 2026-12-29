@@ -57,6 +57,7 @@ export const register = asyncHandler(async (req: Request, res: Response) => {
     organisationName,
     organisationType,
     registrationNumber,
+    verificationDocumentUrl,
     address,
     area,
     city,
@@ -74,8 +75,21 @@ export const register = asyncHandler(async (req: Request, res: Response) => {
   }
 
   // Only donors are auto-approved; NGOs and Volunteers require admin verification
+  // (Donors still appear in the Admin Verifications queue so admins can inspect their FSSAI certificate.)
   const verificationStatus = role === 'donor' ? 'approved' : 'pending';
   const passwordHash = await bcrypt.hash(password, 10);
+
+  const documentLabel =
+    role === 'donor'
+      ? 'FSSAI Licence / Registration Certificate'
+      : role === 'ngo'
+        ? 'NGO Registration / 80G / Darpan Certificate'
+        : 'Government ID / Driving Licence';
+
+  const normalizedRefId =
+    role === 'donor'
+      ? String(registrationNumber).replace(/\s+/g, '')
+      : String(registrationNumber).trim();
 
   const user = await User.create({
     name,
@@ -89,6 +103,9 @@ export const register = asyncHandler(async (req: Request, res: Response) => {
     vehicleInfo: role === 'volunteer' ? vehicleInfo || undefined : undefined,
     availabilityNote: role === 'volunteer' ? availabilityNote || undefined : undefined,
     serviceArea: role === 'volunteer' ? serviceArea || undefined : undefined,
+    identityNumber: normalizedRefId,
+    verificationDocumentUrl,
+    verificationDocumentLabel: documentLabel,
     isDemo: false,
   });
 
@@ -109,15 +126,20 @@ export const register = asyncHandler(async (req: Request, res: Response) => {
       userId: user._id,
       organisationName: orgName,
       type: organisationType || defaultType,
-      registrationNumber: registrationNumber || undefined,
+      registrationNumber: normalizedRefId,
       address: address && address.trim().length > 0 ? address.trim() : 'Address not provided yet',
       area: area || undefined,
       city: city || 'Bengaluru',
       location,
       description: description || undefined,
-      verificationDocuments: registrationNumber
-        ? [{ label: 'Registration ID', referenceId: registrationNumber, uploadedAt: new Date() }]
-        : [],
+      verificationDocuments: [
+        {
+          label: documentLabel,
+          referenceId: normalizedRefId,
+          url: verificationDocumentUrl,
+          uploadedAt: new Date(),
+        },
+      ],
       verificationStatus,
       isDemo: false,
     });

@@ -240,3 +240,28 @@ export interface ApprovedVolunteer {
   availabilityNote: string;
   isDemo: boolean;
 }
+
+export interface AvailablePickupRequest {
+  requestId: string;
+  donationId: string;
+  status: WorkflowStatus;
+  canClaim: boolean;
+  requestedQuantity: number;
+  message: string;
+  isDemo: boolean;
+  createdAt: string;
+  donorDecisionAt?: string;
+  donation: {
+    id: string;
+    title: string;
+    category: FoodCategory;
+    unit: QuantityUnit;
+    area: string;
+    city: string;
+    collectionDeadline: string;
+    dietaryTags: string[];
+    allergens: string[];
+  };
+  donor: { name: string };
+  ngo: { name: string; area: string };
+}

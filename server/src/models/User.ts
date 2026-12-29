@@ -19,6 +19,9 @@ export interface IUser extends Document {
   vehicleInfo?: string;
   availabilityNote?: string;
   serviceArea?: string;
+  identityNumber?: string;
+  verificationDocumentUrl?: string;
+  verificationDocumentLabel?: string;
   isDemo: boolean;
   lastLoginAt?: Date;
   createdAt: Date;
@@ -65,6 +68,9 @@ const UserSchema = new Schema<IUser>(
     vehicleInfo: { type: String, trim: true, maxlength: 120 },
     availabilityNote: { type: String, trim: true, maxlength: 200 },
     serviceArea: { type: String, trim: true, maxlength: 120 },
+    identityNumber: { type: String, trim: true, maxlength: 80, select: false },
+    verificationDocumentUrl: { type: String, trim: true, maxlength: 4500000, select: false },
+    verificationDocumentLabel: { type: String, trim: true, maxlength: 120, select: false },
     isDemo: { type: Boolean, default: false },
     lastLoginAt: { type: Date },
   },

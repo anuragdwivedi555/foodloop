@@ -22,10 +22,13 @@ import {
   Ban,
   Flag,
   History,
+  FileImage,
+  ExternalLink,
 } from 'lucide-react';
 import { DashboardLayout } from '../layouts/DashboardLayout';
 import { StatCard, EmptyState } from '../components/ui/EmptyState';
 import { StatusBadge, VerificationBadge, DemoBadge } from '../components/ui/StatusBadge';
+import { Modal } from '../components/ui/Modal';
 import { api } from '../services/api';
 import { Donation } from '../types';
 import { CATEGORY_LABELS, formatDateTime } from '../utils/format';
@@ -39,6 +42,14 @@ export function AdminDashboard() {
   const { t } = useLanguage();
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<'overview' | 'verifications' | 'users' | 'donations' | 'audit'>('overview');
+  const [roleFilter, setRoleFilter] = useState<'all' | 'donor' | 'ngo' | 'volunteer'>('all');
+  const [certPreview, setCertPreview] = useState<{
+    name: string;
+    role: string;
+    label: string;
+    referenceId: string;
+    url: string;
+  } | null>(null);
 
   const { data: metrics } = useQuery({
     queryKey: ['admin-metrics'],
@@ -221,65 +232,155 @@ export function AdminDashboard() {
 
       {/* Verifications Queue */}
       {tab === 'verifications' && (
-        verifications.length === 0 ? (
-          <EmptyState icon={ShieldCheck} title="Queue is clear" description="No NGO or volunteer applications to review." />
-        ) : (
-          <div className="space-y-3">
-            {verifications.map((v) => (
-              <div key={v.id} className="rounded-2xl border border-cream-200 bg-white p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded-full bg-forest-50 border border-forest-100 px-2.5 py-0.5 text-[11px] font-bold uppercase text-forest-900">
-                      {v.role}
-                    </span>
-                    <VerificationBadge status={v.verificationStatus} />
-                    {v.isDemo && <DemoBadge />}
-                  </div>
-                  <h4 className="font-display text-base font-bold text-forest-950">
-                    {v.organisation?.organisationName || v.name}
-                  </h4>
-                  <p className="text-xs text-stone-600">
-                    Contact: {v.name} ({v.email}) {v.phone ? `• ${v.phone}` : ''}
-                  </p>
-                  {v.organisation?.registrationNumber && (
-                    <p className="text-xs text-stone-500">Ref ID: <code>{v.organisation.registrationNumber}</code> • {v.organisation.address}</p>
-                  )}
-                  {v.role === 'volunteer' && (
-                    <p className="text-xs text-stone-500">Area: {v.serviceArea || '—'} • Transport: {v.vehicleInfo || '—'}</p>
-                  )}
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  {v.verificationStatus !== 'approved' && (
-                    <button
-                      type="button"
-                      onClick={() => verifyMutation.mutate({ id: v.id, decision: 'approve' })}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-forest-900 px-4 py-2 text-xs font-bold text-white hover:bg-forest-800 transition"
-                    >
-                      <ShieldCheck className="w-3.5 h-3.5 text-lime-300" />
-                      Approve
-                    </button>
-                  )}
-                  {v.verificationStatus !== 'rejected' && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        verifyMutation.mutate({
-                          id: v.id,
-                          decision: 'reject',
-                          reason: 'Additional verification details required.',
-                        })
-                      }
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100 transition"
-                    >
-                      <XCircle className="w-3.5 h-3.5" />
-                      Reject
-                    </button>
-                  )}
-                </div>
-              </div>
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            {(['all', 'donor', 'ngo', 'volunteer'] as const).map((rf) => (
+              <button
+                key={rf}
+                type="button"
+                onClick={() => setRoleFilter(rf)}
+                className={`rounded-full border px-3.5 py-1 text-xs font-semibold capitalize transition ${
+                  roleFilter === rf
+                    ? 'bg-forest-900 border-forest-900 text-white'
+                    : 'bg-white border-cream-200 text-stone-600 hover:border-forest-700'
+                }`}
+              >
+                {rf === 'all' ? `All (${verifications.length})` : `${rf}s (${verifications.filter((x) => x.role === rf).length})`}
+              </button>
             ))}
           </div>
-        )
+
+          {verifications.filter((v) => roleFilter === 'all' || v.role === roleFilter).length === 0 ? (
+            <EmptyState icon={ShieldCheck} title="Queue is clear" description="No accounts match this filter." />
+          ) : (
+            <div className="space-y-3">
+              {verifications
+                .filter((v) => roleFilter === 'all' || v.role === roleFilter)
+                .map((v) => {
+                  const doc = v.verificationDocument;
+                  return (
+                    <div
+                      key={v.id}
+                      className="rounded-2xl border border-cream-200 bg-white p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                    >
+                      <div className="space-y-1.5 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded-full bg-forest-50 border border-forest-100 px-2.5 py-0.5 text-[11px] font-bold uppercase text-forest-900">
+                            {v.role}
+                          </span>
+                          <VerificationBadge status={v.verificationStatus} />
+                          {v.isDemo && <DemoBadge />}
+                        </div>
+                        <h4 className="font-display text-base font-bold text-forest-950">
+                          {v.organisation?.organisationName || v.name}
+                        </h4>
+                        <p className="text-xs text-stone-600">
+                          Contact: {v.name} ({v.email}) {v.phone ? `• ${v.phone}` : ''}
+                        </p>
+                        {v.organisation?.address && (
+                          <p className="text-xs text-stone-500">{v.organisation.address}</p>
+                        )}
+                        {v.role === 'volunteer' && (
+                          <p className="text-xs text-stone-500">
+                            Area: {v.serviceArea || '—'} • Transport: {v.vehicleInfo || '—'}
+                          </p>
+                        )}
+
+                        {doc && (
+                          <div className="mt-2 inline-flex flex-wrap items-center gap-3 rounded-xl border border-cream-200 bg-cream-50 px-3 py-2 text-xs">
+                            {doc.url ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCertPreview({
+                                    name: v.organisation?.organisationName || v.name,
+                                    role: v.role,
+                                    label: doc.label,
+                                    referenceId: doc.referenceId,
+                                    url: doc.url,
+                                  })
+                                }
+                                className="flex items-center gap-2 text-left group"
+                              >
+                                <img
+                                  src={doc.url}
+                                  alt={doc.label}
+                                  className="h-10 w-14 rounded-lg object-cover border border-cream-200 group-hover:ring-2 group-hover:ring-forest-800 transition"
+                                />
+                                <span>
+                                  <span className="block font-semibold text-forest-900 group-hover:underline">
+                                    {doc.label}
+                                  </span>
+                                  {doc.referenceId && (
+                                    <code className="text-[11px] text-stone-600">{doc.referenceId}</code>
+                                  )}
+                                </span>
+                              </button>
+                            ) : (
+                              <span className="inline-flex items-center gap-2 text-stone-600">
+                                <FileImage className="w-4 h-4 text-stone-400" />
+                                <span>
+                                  <strong>{doc.label}:</strong>{' '}
+                                  <code>{doc.referenceId || '—'}</code> (no image uploaded)
+                                </span>
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {doc?.url && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCertPreview({
+                                name: v.organisation?.organisationName || v.name,
+                                role: v.role,
+                                label: doc.label,
+                                referenceId: doc.referenceId,
+                                url: doc.url,
+                              })
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-cream-200 bg-white px-3.5 py-2 text-xs font-bold text-forest-900 hover:bg-cream-100 transition"
+                          >
+                            <FileImage className="w-3.5 h-3.5" />
+                            View Cert
+                          </button>
+                        )}
+                        {v.verificationStatus !== 'approved' && (
+                          <button
+                            type="button"
+                            onClick={() => verifyMutation.mutate({ id: v.id, decision: 'approve' })}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-forest-900 px-4 py-2 text-xs font-bold text-white hover:bg-forest-800 transition"
+                          >
+                            <ShieldCheck className="w-3.5 h-3.5 text-lime-300" />
+                            Approve
+                          </button>
+                        )}
+                        {v.verificationStatus !== 'rejected' && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              verifyMutation.mutate({
+                                id: v.id,
+                                decision: 'reject',
+                                reason: 'Verification certificate could not be validated.',
+                              })
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100 transition"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            Reject
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+          )}
+        </div>
       )}
 
       {/* Users Table */}
@@ -421,6 +522,43 @@ export function AdminDashboard() {
           )}
         </div>
       )}
+      <Modal
+        open={Boolean(certPreview)}
+        onClose={() => setCertPreview(null)}
+        title={certPreview?.label || 'Verification Certificate'}
+        subtitle={
+          certPreview
+            ? `${certPreview.name} (${certPreview.role.toUpperCase()}) • Ref: ${certPreview.referenceId || '—'}`
+            : ''
+        }
+        maxWidthClass="max-w-2xl"
+      >
+        {certPreview && (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-cream-200 bg-cream-50 p-2 flex items-center justify-center">
+              <img
+                src={certPreview.url}
+                alt={certPreview.label}
+                className="max-h-[65vh] w-auto rounded-lg object-contain"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <code className="text-xs text-stone-600">Ref ID: {certPreview.referenceId || '—'}</code>
+              {certPreview.url.startsWith('http') && (
+                <a
+                  href={certPreview.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-forest-900 px-4 py-2 text-xs font-bold text-white hover:bg-forest-800 transition"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Open Full Image
+                </a>
+              )}
+            </div>
+          </div>
+        )}
+      </Modal>
     </DashboardLayout>
   );
 }

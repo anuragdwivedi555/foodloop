@@ -28,6 +28,7 @@ export interface IOrganisation extends Document {
   verificationDocuments: Array<{
     label: string;
     referenceId?: string;
+    url?: string;
     uploadedAt: Date;
   }>;
   verificationStatus: 'pending' | 'approved' | 'rejected';
@@ -93,6 +94,7 @@ const OrganisationSchema = new Schema<IOrganisation>(
       {
         label: { type: String, required: true, trim: true, maxlength: 120 },
         referenceId: { type: String, trim: true, maxlength: 120 },
+        url: { type: String, trim: true, maxlength: 4500000 },
         uploadedAt: { type: Date, default: Date.now },
       },
     ],

@@ -22,6 +22,8 @@ import {
 } from '../controllers/request.controller';
 import {
   assignVolunteer,
+  claimPickup,
+  getAvailablePickups,
   getMyPickups,
   updatePickupStatus,
 } from '../controllers/pickup.controller';
@@ -45,7 +47,7 @@ import {
   markAllNotificationsRead,
 } from '../controllers/notification.controller';
 import { getPublicStats, healthCheck } from '../controllers/public.controller';
-import { uploadFoodImage, uploadImageSchema } from '../controllers/upload.controller';
+import { uploadCertificateImage, uploadFoodImage, uploadImageSchema } from '../controllers/upload.controller';
 import { optionalAuth, requireApproved, requireAuth, requireRole } from '../middleware/auth';
 import { validateBody } from '../middleware/validate';
 import { authRateLimiter, qrVerifyRateLimiter } from '../middleware/rateLimit';
@@ -80,6 +82,14 @@ router.patch('/profile', requireAuth, validateBody(updateProfileSchema), updateP
 
 // Approved volunteers list (for donors/admins assigning pickups)
 router.get('/volunteers/approved', requireAuth, requireRole('donor', 'admin'), listApprovedVolunteers);
+
+// Verification certificate upload during registration (rate-limited, Cloudinary signed upload)
+router.post(
+  '/uploads/certificate',
+  authRateLimiter,
+  validateBody(uploadImageSchema),
+  uploadCertificateImage
+);
 
 // Food image uploads (Cloudinary signed upload with dev fallback)
 router.post(
@@ -137,6 +147,20 @@ router.post(
 
 // Pickups
 router.get('/pickups/my', requireAuth, getMyPickups);
+router.get(
+  '/pickups/available',
+  requireAuth,
+  requireRole('volunteer', 'admin'),
+  requireApproved,
+  getAvailablePickups
+);
+router.post(
+  '/pickups/requests/:requestId/claim',
+  requireAuth,
+  requireRole('volunteer'),
+  requireApproved,
+  claimPickup
+);
 router.patch(
   '/pickups/:id/status',
   requireAuth,

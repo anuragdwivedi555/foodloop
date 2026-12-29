@@ -101,17 +101,33 @@ export const getAdminMetrics = asyncHandler(async (_req: Request, res: Response)
 
 export const getVerificationsQueue = asyncHandler(async (req: Request, res: Response) => {
   const { status = 'all' } = req.query as Record<string, string>;
-  const filter: Record<string, any> = { role: { $in: ['ngo', 'volunteer'] } };
+  const filter: Record<string, any> = { role: { $in: ['donor', 'ngo', 'volunteer'] } };
   if (status !== 'all') {
     filter.verificationStatus = status;
   }
 
-  const users = await User.find(filter).select('+phone').sort({ createdAt: -1 }).lean();
+  const users = await User.find(filter)
+    .select('+phone +identityNumber +verificationDocumentUrl +verificationDocumentLabel')
+    .sort({ createdAt: -1 })
+    .lean();
   const orgs = await Organisation.find({ userId: { $in: users.map((u) => u._id) } }).lean();
   const orgMap = new Map(orgs.map((o) => [String(o.userId), o]));
 
   const items = users.map((u) => {
     const org = orgMap.get(String(u._id));
+    const orgDoc = org?.verificationDocuments?.[0];
+    const referenceId =
+      u.identityNumber || org?.registrationNumber || orgDoc?.referenceId || '';
+    const documentUrl = u.verificationDocumentUrl || orgDoc?.url || null;
+    const documentLabel =
+      u.verificationDocumentLabel ||
+      orgDoc?.label ||
+      (u.role === 'donor'
+        ? 'FSSAI Licence / Registration'
+        : u.role === 'ngo'
+          ? 'NGO Registration / 80G Certificate'
+          : 'Government ID / Driving Licence');
+
     return {
       id: String(u._id),
       name: u.name,
@@ -124,6 +140,13 @@ export const getVerificationsQueue = asyncHandler(async (req: Request, res: Resp
       vehicleInfo: u.vehicleInfo,
       serviceArea: u.serviceArea,
       availabilityNote: u.availabilityNote,
+      verificationDocument: referenceId || documentUrl
+        ? {
+            label: documentLabel,
+            referenceId,
+            url: documentUrl,
+          }
+        : null,
       isDemo: u.isDemo,
       createdAt: u.createdAt,
       organisation: org
@@ -157,8 +180,8 @@ export const decideVerification = asyncHandler(async (req: Request, res: Respons
   }
 
   const target = await User.findById(id);
-  if (!target || !['ngo', 'volunteer'].includes(target.role)) {
-    throw new AppError(404, 'NGO or volunteer account not found.', 'NOT_FOUND');
+  if (!target || !['donor', 'ngo', 'volunteer'].includes(target.role)) {
+    throw new AppError(404, 'Account not found.', 'NOT_FOUND');
   }
 
   const newStatus = decision === 'approve' ? 'approved' : 'rejected';
@@ -189,6 +212,27 @@ export const decideVerification = asyncHandler(async (req: Request, res: Respons
     relatedEntityType: 'user',
     relatedEntityId: target._id,
   });
+
+  // Notify a newly approved volunteer about ANY open/pending requests created even before they registered
+  if (decision === 'approve' && target.role === 'volunteer') {
+    await syncExpiredDonations();
+    const openReqs = await FoodRequest.find({
+      status: { $in: ['accepted', 'requested'] },
+    })
+      .select('_id status')
+      .lean();
+    if (openReqs.length > 0) {
+      const readyCount = openReqs.filter((r) => r.status === 'accepted').length;
+      const pendingCount = openReqs.filter((r) => r.status === 'requested').length;
+      await notifyUser({
+        userId: target._id,
+        type: 'pickup_available',
+        title: `${openReqs.length} open request${openReqs.length > 1 ? 's' : ''} waiting`,
+        message: `There ${readyCount === 1 ? 'is' : 'are'} ${readyCount} accepted pickup${readyCount === 1 ? '' : 's'} ready to accept now and ${pendingCount} pending NGO request${pendingCount === 1 ? '' : 's'} awaiting donor approval. Check Open Pickups in your dashboard.`,
+        relatedEntityType: 'pickup',
+      });
+    }
+  }
 
   await recordAudit({
     actorId: admin._id,

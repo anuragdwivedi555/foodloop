@@ -9,7 +9,7 @@ import { sendSuccess } from '../utils/response';
 import { isValidObjectId } from '../utils/crypto';
 import { recordAudit } from '../services/audit.service';
 import { notifyMany } from '../services/notification.service';
-import { recalculateDonationStatus } from '../services/donation.service';
+import { recalculateDonationStatus, syncExpiredDonations } from '../services/donation.service';
 
 export const assignVolunteer = asyncHandler(async (req: Request, res: Response) => {
   const actor = req.user!;
@@ -383,4 +383,237 @@ export const updatePickupStatus = asyncHandler(async (req: Request, res: Respons
   }
 
   throw new AppError(400, 'Unsupported pickup status transition.', 'INVALID_TRANSITION');
+});
+
+/**
+ * Lists open NGO <-> Donor requests visible to any approved volunteer (including
+ * volunteers who registered AFTER the request was created).
+ * - 'accepted' requests without an active pickup can be claimed immediately.
+ * - 'requested' requests are shown as awaiting donor approval so volunteers know about them.
+ * Exact addresses & private phone numbers remain hidden until a volunteer claims the pickup.
+ */
+export const getAvailablePickups = asyncHandler(async (_req: Request, res: Response) => {
+  await syncExpiredDonations();
+
+  const requests = await FoodRequest.find({
+    status: { $in: ['accepted', 'requested'] },
+  })
+    .sort({ status: 1, createdAt: -1 }) // 'accepted' sorts before 'requested' alphabetically
+    .limit(100)
+    .lean();
+
+  if (requests.length === 0) {
+    return sendSuccess(res, []);
+  }
+
+  const reqIds = requests.map((r) => r._id);
+  const existingPickups = await Pickup.find({
+    requestId: { $in: reqIds },
+    status: { $ne: 'cancelled' },
+  })
+    .select('requestId')
+    .lean();
+  const claimedSet = new Set(existingPickups.map((p) => String(p.requestId)));
+
+  const openRequests = requests.filter((r) => !claimedSet.has(String(r._id)));
+  const now = new Date();
+
+  const results = (
+    await Promise.all(
+      openRequests.map(async (r) => {
+        const [donation, donorOrg, ngoOrg, donorUser, ngoUser] = await Promise.all([
+          Donation.findById(r.donationId).lean(),
+          Organisation.findOne({ userId: r.donorId }).lean(),
+          Organisation.findOne({ userId: r.ngoId }).lean(),
+          User.findById(r.donorId).select('name').lean(),
+          User.findById(r.ngoId).select('name').lean(),
+        ]);
+
+        if (!donation || donation.status === 'cancelled' || donation.status === 'expired') {
+          return null;
+        }
+        if (donation.collectionDeadline <= now) {
+          return null;
+        }
+
+        return {
+          requestId: String(r._id),
+          donationId: String(r.donationId),
+          status: r.status,
+          canClaim: r.status === 'accepted',
+          requestedQuantity: r.requestedQuantity,
+          message: r.message || '',
+          isDemo: Boolean(r.isDemo),
+          createdAt: r.createdAt,
+          donorDecisionAt: r.donorDecisionAt,
+          donation: {
+            id: String(donation._id),
+            title: donation.title,
+            category: donation.category,
+            unit: donation.unit,
+            area: donation.area || donation.city || 'Bengaluru',
+            city: donation.city || 'Bengaluru',
+            collectionDeadline: donation.collectionDeadline,
+            dietaryTags: donation.dietaryTags || [],
+            allergens: donation.allergens || [],
+          },
+          donor: {
+            name: donorOrg?.organisationName || donorUser?.name || 'Donor',
+          },
+          ngo: {
+            name: ngoOrg?.organisationName || ngoUser?.name || 'NGO',
+            area: ngoOrg?.area || ngoOrg?.city || 'Local area',
+          },
+        };
+      })
+    )
+  ).filter(Boolean);
+
+  return sendSuccess(res, results);
+});
+
+/**
+ * Allows any active, admin-approved volunteer (even one registered after the request)
+ * to claim/accept an 'accepted' NGO request atomically.
+ * Uses the unique requestId constraint on Pickup to prevent double-claiming races.
+ */
+export const claimPickup = asyncHandler(async (req: Request, res: Response) => {
+  await syncExpiredDonations();
+  const volunteer = req.user!;
+  const { requestId } = req.params;
+
+  if (!isValidObjectId(requestId)) {
+    throw new AppError(400, 'Invalid request ID.', 'INVALID_ID');
+  }
+
+  const donationRef = await FoodRequest.findById(requestId).lean();
+  if (!donationRef) {
+    throw new AppError(404, 'Request not found.', 'NOT_FOUND');
+  }
+
+  const donation = await Donation.findById(donationRef.donationId);
+  if (!donation || donation.status === 'cancelled' || donation.status === 'expired' || donation.collectionDeadline <= new Date()) {
+    throw new AppError(400, 'This donation has expired or is no longer available for pickup.', 'DONATION_EXPIRED');
+  }
+
+  // Atomically transition request from 'accepted' -> 'pickup_assigned' so two volunteers cannot claim simultaneously
+  const requestDoc = await FoodRequest.findOneAndUpdate(
+    { _id: requestId, status: 'accepted' },
+    {
+      $set: { status: 'pickup_assigned' },
+      $push: {
+        statusHistory: {
+          status: 'pickup_assigned',
+          actorId: volunteer._id,
+          actorRole: volunteer.role,
+          note: `Pickup accepted by volunteer ${volunteer.name}`,
+          at: new Date(),
+        },
+      },
+    },
+    { new: true }
+  );
+
+  if (!requestDoc) {
+    if (donationRef.status === 'requested') {
+      throw new AppError(
+        400,
+        'This request is still awaiting donor approval. You can accept it as soon as the donor approves.',
+        'AWAITING_DONOR_APPROVAL'
+      );
+    }
+    throw new AppError(
+      409,
+      'This pickup has already been claimed or assigned to another volunteer.',
+      'ALREADY_CLAIMED'
+    );
+  }
+
+  const existingPickup = await Pickup.findOne({ requestId: requestDoc._id });
+  let pickup;
+
+  if (existingPickup) {
+    if (existingPickup.status !== 'cancelled') {
+      throw new AppError(409, 'This pickup is already assigned to another volunteer.', 'ALREADY_CLAIMED');
+    }
+    existingPickup.volunteerId = volunteer._id;
+    existingPickup.assignedBy = volunteer._id;
+    existingPickup.status = 'pickup_assigned';
+    existingPickup.pickupWindowStart = new Date();
+    existingPickup.pickupWindowEnd = donation.collectionDeadline;
+    existingPickup.statusHistory.push({
+      status: 'pickup_assigned',
+      actorId: volunteer._id,
+      actorRole: volunteer.role,
+      note: `Volunteer ${volunteer.name} accepted open pickup`,
+      at: new Date(),
+    });
+    await existingPickup.save();
+    pickup = existingPickup;
+  } else {
+    pickup = await Pickup.create({
+      requestId: requestDoc._id,
+      donationId: donation._id,
+      donorId: requestDoc.donorId,
+      ngoId: requestDoc.ngoId,
+      volunteerId: volunteer._id,
+      assignedBy: volunteer._id,
+      pickupWindowStart: new Date(),
+      pickupWindowEnd: donation.collectionDeadline,
+      status: 'pickup_assigned',
+      pickupNotes: 'Volunteer self-accepted from Open Requests queue.',
+      statusHistory: [
+        {
+          status: 'pickup_assigned',
+          actorId: volunteer._id,
+          actorRole: volunteer.role,
+          note: `Volunteer ${volunteer.name} accepted open pickup`,
+          at: new Date(),
+        },
+      ],
+      isDemo: Boolean(requestDoc.isDemo),
+    });
+  }
+
+  await recalculateDonationStatus(String(donation._id));
+
+  await notifyMany([
+    {
+      userId: requestDoc.donorId,
+      type: 'volunteer_assigned',
+      title: 'Volunteer accepted pickup!',
+      message: `${volunteer.name} has accepted the pickup for "${donation.title}" (${requestDoc.requestedQuantity} ${donation.unit}).`,
+      relatedEntityType: 'pickup',
+      relatedEntityId: pickup._id,
+    },
+    {
+      userId: requestDoc.ngoId,
+      type: 'volunteer_assigned',
+      title: 'Volunteer accepted pickup!',
+      message: `${volunteer.name} is handling pickup for "${donation.title}".`,
+      relatedEntityType: 'request',
+      relatedEntityId: requestDoc._id,
+    },
+  ]);
+
+  await recordAudit({
+    actorId: volunteer._id,
+    actorRole: volunteer.role,
+    actorName: volunteer.name,
+    action: 'VOLUNTEER_CLAIMED_PICKUP',
+    entityType: 'pickup',
+    entityId: pickup._id,
+    note: `${volunteer.name} self-accepted open pickup for request ${requestDoc._id}`,
+  });
+
+  return sendSuccess(
+    res,
+    {
+      id: String(pickup._id),
+      requestId: String(pickup.requestId),
+      status: pickup.status,
+    },
+    200,
+    'Pickup accepted! Full addresses and contact instructions are now unlocked in My Pickups.'
+  );
 });

@@ -6,6 +6,7 @@ export type NotificationType =
   | 'request_rejected'
   | 'request_cancelled'
   | 'volunteer_assigned'
+  | 'pickup_available'
   | 'pickup_status'
   | 'handover_completed'
   | 'verification_approved'

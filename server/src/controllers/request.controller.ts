@@ -8,7 +8,7 @@ import { AppError, asyncHandler } from '../utils/errors';
 import { sendSuccess } from '../utils/response';
 import { isValidObjectId } from '../utils/crypto';
 import { recordAudit } from '../services/audit.service';
-import { notifyUser } from '../services/notification.service';
+import { notifyMany, notifyUser } from '../services/notification.service';
 import { syncExpiredDonations, recalculateDonationStatus } from '../services/donation.service';
 
 async function hydrateRequest(reqDoc: any, viewer: any) {
@@ -202,6 +202,28 @@ export const createRequest = asyncHandler(async (req: Request, res: Response) =>
     relatedEntityId: requestDoc._id,
   });
 
+  // Also alert approved volunteers so they know a new NGO request is pending donor approval
+  const approvedVolunteersForNewReq = await User.find({
+    role: 'volunteer',
+    status: 'active',
+    verificationStatus: 'approved',
+  })
+    .select('_id')
+    .lean();
+
+  if (approvedVolunteersForNewReq.length > 0) {
+    await notifyMany(
+      approvedVolunteersForNewReq.map((v) => ({
+        userId: v._id,
+        type: 'pickup_available' as const,
+        title: 'New pending NGO request',
+        message: `${ngoOrg?.organisationName || ngo.name} requested ${requestedQuantity} ${donation.unit} of "${donation.title}" (${donation.area || donation.city}). Once accepted by the donor, you can claim the pickup.`,
+        relatedEntityType: 'request',
+        relatedEntityId: requestDoc._id,
+      }))
+    );
+  }
+
   await recordAudit({
     actorId: ngo._id,
     actorRole: ngo.role,
@@ -365,6 +387,28 @@ export const decideRequest = asyncHandler(async (req: Request, res: Response) =>
     relatedEntityType: 'request',
     relatedEntityId: requestDoc._id,
   });
+
+  // Alert approved volunteers that this accepted request is ready to claim for pickup
+  const approvedVolunteersForPickup = await User.find({
+    role: 'volunteer',
+    status: 'active',
+    verificationStatus: 'approved',
+  })
+    .select('_id')
+    .lean();
+
+  if (approvedVolunteersForPickup.length > 0) {
+    await notifyMany(
+      approvedVolunteersForPickup.map((v) => ({
+        userId: v._id,
+        type: 'pickup_available' as const,
+        title: 'Pickup ready to accept!',
+        message: `"${donation.title}" (${requestDoc.requestedQuantity} ${donation.unit}) in ${donation.area || donation.city} was accepted and needs a volunteer. Open your dashboard to accept it.`,
+        relatedEntityType: 'request',
+        relatedEntityId: requestDoc._id,
+      }))
+    );
+  }
 
   await recordAudit({
     actorId: user._id,
